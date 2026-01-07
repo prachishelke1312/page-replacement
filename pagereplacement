@@ -1,0 +1,239 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+import os
+
+# ---------- Global Variables ----------
+page_list = []
+current_frame = []
+total_faults = 0
+recent_lru = {}
+page_index = 0
+selected_algorithm = "FIFO"
+
+# ---------- Algorithms ----------
+def fifo_step(page, capacity):
+    global current_frame, total_faults
+    is_fault = page not in current_frame
+    if is_fault:
+        total_faults += 1
+        if len(current_frame) < capacity:
+            current_frame.append(page)
+        else:
+            current_frame.pop(0)
+            current_frame.append(page)
+    return list(current_frame), is_fault
+
+def lru_step(page, capacity):
+    global current_frame, total_faults, recent_lru, page_index
+    is_fault = page not in current_frame
+    if is_fault:
+        total_faults += 1
+        if len(current_frame) < capacity:
+            current_frame.append(page)
+        else:
+            lru_page = min(current_frame, key=lambda x: recent_lru.get(x, -1))
+            idx = current_frame.index(lru_page)
+            current_frame[idx] = page
+    recent_lru[page] = page_index
+    return list(current_frame), is_fault
+
+def optimal_step(page, capacity):
+    global current_frame, total_faults, page_index, page_list
+    is_fault = page not in current_frame
+    if is_fault:
+        total_faults += 1
+        if len(current_frame) < capacity:
+            current_frame.append(page)
+        else:
+            future_pages = page_list[page_index+1:]
+            next_indices = []
+            for x in current_frame:
+                if x in future_pages:
+                    next_indices.append(future_pages.index(x))
+                else:
+                    next_indices.append(float('inf'))
+            replace_index = next_indices.index(max(next_indices))
+            current_frame[replace_index] = page
+    return list(current_frame), is_fault
+
+# ---------- Helper Functions ----------
+def set_algorithm(alg):
+    global selected_algorithm
+    selected_algorithm = alg
+    lbl_algorithm.config(text=f"Selected Algorithm: {alg}")
+
+def update_tree_columns(capacity):
+    cols = ["Step", "Page"] + [f"Frame {i+1}" for i in range(capacity)] + ["Status"]
+    tree["columns"] = cols
+    for col in cols:
+        tree.heading(col, text=col)
+        tree.column(col, width=90, anchor="center")
+
+def draw_queue(frame_state):
+    q_canvas.delete("all")
+    capacity = len(frame_state)
+    if capacity == 0:
+        return
+    width = q_canvas.winfo_width()
+    box_w, box_h = 80, 50
+    gap = 15
+    start_x = (width - (capacity * box_w + (capacity - 1) * gap)) // 2
+    y = 40
+
+    for i, val in enumerate(frame_state):
+        x1 = start_x + i * (box_w + gap)
+        x2 = x1 + box_w
+        q_canvas.create_rectangle(x1, y, x2, y + box_h, fill="#fdfdfd", outline="#333", width=2)
+        q_canvas.create_text((x1 + x2)//2, y + box_h//2, text=str(val), font=("Arial", 14, "bold"))
+        if i < capacity - 1:
+            q_canvas.create_line(x2, y + box_h//2, x2 + gap - 4, y + box_h//2, arrow=tk.LAST, width=2)
+
+    q_canvas.create_text(start_x + box_w//2, y + box_h + 20, text="Front", font=("Arial", 10, "bold"))
+    q_canvas.create_text(start_x + (capacity - 1)*(box_w + gap) + box_w//2, y + box_h + 20, text="Rear", font=("Arial", 10, "bold"))
+
+def add_page_dynamic():
+    global page_list, current_frame, total_faults, recent_lru, page_index, selected_algorithm
+    try:
+        p = int(entry_page_single.get())
+    except:
+        messagebox.showerror("Error", "Enter a valid integer page number.")
+        return
+
+    try:
+        capacity = int(entry_capacity.get())
+        if capacity <= 0:
+            raise ValueError
+    except:
+        messagebox.showerror("Error", "Enter a valid positive Frame Count.")
+        return
+
+    update_tree_columns(capacity)
+    page_list.append(p)
+
+    if selected_algorithm == "FIFO":
+        frame_state, is_fault = fifo_step(p, capacity)
+    elif selected_algorithm == "LRU":
+        frame_state, is_fault = lru_step(p, capacity)
+    else:
+        frame_state, is_fault = optimal_step(p, capacity)
+
+    page_index_display = page_index + 1
+    padded = list(frame_state) + [""] * (capacity - len(frame_state))
+    row = [page_index_display, p] + padded + (["FAULT"] if is_fault else ["HIT"])
+    tag = "fault" if is_fault else "hit"
+    if page_index_display % 2 == 0:
+        tag += "_alt"
+    tree.insert("", "end", values=row, tags=(tag,))
+
+    draw_queue(padded)
+    lbl_pages_added.config(text=f"Pages: {page_list}")
+    lbl_total.config(text=f"Total Page Faults: {total_faults}")
+    entry_page_single.delete(0, tk.END)
+    page_index_increment()
+
+def page_index_increment():
+    global page_index
+    page_index += 1
+
+def reset():
+    global page_list, current_frame, total_faults, recent_lru, page_index
+    page_list.clear()
+    current_frame.clear()
+    recent_lru.clear()
+    total_faults = 0
+    page_index = 0
+    tree.delete(*tree.get_children())
+    q_canvas.delete("all")
+    lbl_pages_added.config(text="Pages: []")
+    lbl_total.config(text="Total Page Faults: 0")
+    update_tree_columns(3)
+
+# ---------- GUI Layout ----------
+root = tk.Tk()
+root.title("Page Replacement Visualizer - KJS Educational Institute")
+root.geometry("1100x800")
+root.configure(bg="#f8f9fa")
+
+# ---------- Header ----------
+header = tk.Frame(root, bg="#e9f5f2", pady=6)
+header.pack(fill="x")
+
+# Left Logo (Trinity)
+if os.path.exists("trinity_logo.png"):
+    logo_img = tk.PhotoImage(file="trinity_logo.png").subsample(4, 4)
+    tk.Label(header, image=logo_img, bg="#e9f5f2").pack(side="left", padx=10)
+else:
+    tk.Label(header, text="[Logo Missing]", bg="#e9f5f2", fg="red").pack(side="left", padx=10)
+
+# Title
+title_frame = tk.Frame(header, bg="#e9f5f2")
+title_frame.pack(side="left", expand=True)
+tk.Label(title_frame, text="KJS Educational Institute", font=("Arial", 18, "bold"), bg="#e9f5f2", fg="#144d4d").pack()
+tk.Label(title_frame, text="Trinity College of Engineering and Research", font=("Arial", 16, "bold"), bg="#e9f5f2", fg="#144d4d").pack()
+tk.Label(title_frame, text="Computer Engineering Department", font=("Arial", 14, "italic"), bg="#e9f5f2", fg="#2a6f6f").pack()
+tk.Label(title_frame, text="Page Replacement Visualizer", font=("Arial", 14, "bold"), bg="#e9f5f2", fg="#e74c3c").pack(pady=2)
+
+# Right Logo (NAAC+ bigger)
+if os.path.exists("naac_logo.png"):
+    naac_img = tk.PhotoImage(file="naac_logo.png").subsample(2, 2)
+    tk.Label(header, image=naac_img, bg="#e9f5f2").pack(side="right", padx=10)
+    tk.Label(header, image=naac_img, bg="#e9f5f2").image = naac_img
+else:
+    tk.Label(header, text="[NAAC+ Logo Missing]", bg="#e9f5f2", fg="red").pack(side="right", padx=10)
+
+# ---------- Inputs ----------
+frm_inputs = tk.Frame(root, bg="#f8f9fa")
+frm_inputs.pack(pady=10)
+
+tk.Label(frm_inputs, text="Frame Count:", font=("Arial", 11, "bold"), bg="#f8f9fa").grid(row=0, column=0, padx=6)
+entry_capacity = tk.Entry(frm_inputs, width=8, font=("Arial", 11))
+entry_capacity.grid(row=0, column=1, padx=6)
+entry_capacity.insert(0, "3")
+
+tk.Label(frm_inputs, text="Page Number:", font=("Arial", 11, "bold"), bg="#f8f9fa").grid(row=0, column=2, padx=6)
+entry_page_single = tk.Entry(frm_inputs, width=8, font=("Arial", 11))
+entry_page_single.grid(row=0, column=3, padx=6)
+
+tk.Button(frm_inputs, text="FIFO", bg="#3498db", fg="white", font=("Arial", 10, "bold"), command=lambda: set_algorithm("FIFO")).grid(row=0, column=4, padx=6)
+tk.Button(frm_inputs, text="LRU", bg="#9b59b6", fg="white", font=("Arial", 10, "bold"), command=lambda: set_algorithm("LRU")).grid(row=0, column=5, padx=6)
+tk.Button(frm_inputs, text="Optimal", bg="#e67e22", fg="white", font=("Arial", 10, "bold"), command=lambda: set_algorithm("Optimal")).grid(row=0, column=6, padx=6)
+
+tk.Button(frm_inputs, text="Add Page", bg="#27ae60", fg="white", font=("Arial", 10, "bold"), command=add_page_dynamic).grid(row=0, column=7, padx=6)
+tk.Button(frm_inputs, text="Reset", bg="#c0392b", fg="white", font=("Arial", 10, "bold"), command=reset).grid(row=0, column=8, padx=6)
+
+lbl_algorithm = tk.Label(frm_inputs, text="Selected Algorithm: FIFO", font=("Arial", 10, "bold"), bg="#f8f9fa")
+lbl_algorithm.grid(row=1, column=0, columnspan=4, pady=6)
+
+lbl_pages_added = tk.Label(frm_inputs, text="Pages: []", font=("Arial", 10), bg="#f8f9fa")
+lbl_pages_added.grid(row=2, column=0, columnspan=9, pady=6)
+
+# ---------- Table ----------
+tree = ttk.Treeview(root, show="headings", height=15)
+tree.pack(fill="x", padx=20)
+update_tree_columns(3)
+
+tree.tag_configure("fault", background="#ffd9d9")
+tree.tag_configure("hit", background="#d9f7ff")
+tree.tag_configure("fault_alt", background="#ffefef")
+tree.tag_configure("hit_alt", background="#eaf9ff")
+
+style = ttk.Style()
+style.configure("Treeview.Heading", font=("Arial", 11, "bold"))
+style.configure("Treeview", font=("Arial", 11))
+
+# ---------- Total Page Faults ----------
+lbl_total = tk.Label(root, text="Total Page Faults: 0", font=("Arial", 14, "bold"), bg="#f8f9fa", fg="#c0392b")
+lbl_total.pack(pady=10)
+
+# ---------- Queue Diagram ----------
+q_canvas = tk.Canvas(root, width=900, height=200, bg="#ffffff", highlightthickness=1, highlightbackground="#cccccc")
+q_canvas.pack(pady=10)
+
+# ---------- Footer ----------
+footer = tk.Frame(root, bg="#f8f9fa")
+footer.pack(fill="x", pady=10)
+
+tk.Label(footer, text="Made by: Prachi Shelake & Vidhi Bawane", font=("Arial", 12, "bold"), bg="#f8f9fa", fg="#0b3d91").pack(side="left", padx=20)
+tk.Label(footer, text="Subject Mentor: Prof. Jareena Shaikh", font=("Arial", 12, "bold"), bg="#f8f9fa", fg="#0b3d91").pack(side="right", padx=20)
+
+root.mainloop()
